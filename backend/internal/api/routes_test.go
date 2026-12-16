@@ -4,6 +4,7 @@ import (
 	"atlasengine/internal/database"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -81,6 +82,16 @@ func TestBorgSchemaEndpointsAndSkillEngine(t *testing.T) {
 }
 
 func TestLiveRealDatabasesIntegration(t *testing.T) {
+	// KNOWN TRAP (flagged by the bobbybookmarks lane, Dec 16, 2026):
+	// this test runs InitDB+EnsureSchema against the REAL corpus DB —
+	// any EnsureSchema growth dirties the working DB file, and with
+	// no corpus present it silently creates an empty bookmarks.db.
+	// In atlas-engine it is opt-in: set ATLAS_LIVE_DB=1 and run it
+	// only against a corpus copy you are prepared to restore
+	// (git checkout -- bookmarks.db in repos that track the DB).
+	if os.Getenv("ATLAS_LIVE_DB") == "" {
+		t.Skip("live-DB integration test is opt-in (ATLAS_LIVE_DB=1); it mutates the real corpus DB via EnsureSchema")
+	}
 	database.InitDB()
 	database.EnsureSchema()
 
