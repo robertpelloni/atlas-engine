@@ -2,7 +2,7 @@
 
 The Atlas Engine: a curated-knowledge engine — ingest → enrich → cluster → serve over SQLite — extracted from bobbybookmarks per the split map at `~/workspace/bobbybookmarks-curation/atlas-engine-split-map.md` (Dec 16, 2026).
 
-**What it is today (honest state):** a read-only serving layer over precomputed enrichment. The Go backend serves embeddings, clusters, and nebula coordinates that an earlier Python pipeline produced; that pipeline was deleted Apr 28, 2026. Extraction step 2 restores the embed/cluster stage **in Go**, calling the NVIDIA NIM-hosted embedder API (SOAK v2) — see `EXTRACTION.md`. Until then, nobody should call this a running pipeline.
+**What it is today (honest state):** a read-only serving layer over precomputed enrichment. The Go backend serves embeddings, clusters, and nebula coordinates that an earlier Python pipeline produced; that pipeline was deleted Apr 28, 2026. Extraction step 2 (the embed/cluster stage, reimplemented **in Go** against the NVIDIA NIM-hosted embedder API, SOAK v2) is code-complete with a CLI (`backend/cmd/enrich`) — see `EXTRACTION.md`. The first live NIM embed run still needs an API key / NIM host, so until that run lands, nobody should call this a running pipeline.
 
 ## Layout
 

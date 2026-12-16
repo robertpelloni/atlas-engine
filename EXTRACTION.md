@@ -27,9 +27,17 @@ Language policy: `~/workspace/system/language-policy-2026-12-16.md` (Go default;
 - [ ] Handler-level parameterization: handlers still reference the bookmarks schema by name (Borg/legacy dual-schema paths). Full generic-item handlers are a later slice; the contract + storage seam are in place.
 - [ ] GitHub repo (via main) + pink super-repo sync / fleet session (HyperNexus lane, once the GitHub repo exists).
 
-## Step 2 — restore embed/cluster IN GO (not started)
+## Step 2 — restore embed/cluster IN GO (CODE COMPLETE Dec 16, 2026; live NIM run pending a key/host)
 
 Reimplement the embed/cluster stage as a Go engine worker calling the NVIDIA NIM-hosted embedder API (SOAK v2, Robert's NIM-only ruling). The deleted Python pipeline (git history, deleted Apr 28, 2026) is the behavioral spec only — formats, chunking, cluster parameters, outputs to match — not code to resurrect.
+
+- [x] Behavioral spec extracted from git history (parent of `c97bc81c` in the shared history): `rebuild_embeddings.py` (text format, borg-only selection, 500 batch, float32 blob, 429-stop), `rebuild_clusters.py` + `categorizer.py` (TF-IDF 1–2 grams / min_df 1 / max_df 0.95 / sublinear tf; K-Means seed 42, n_init 10; k auto by silhouette 2..20 sample ≤500; name = top-3 tags, tags JSON = top-5), `rebuild_nebula.py` (PCA-2, axes normalized 0–100).
+- [x] `internal/embed`: NIM client for the OpenAI-compatible `POST /embeddings` surface (hosted `integrate.api.nvidia.com/v1` or a self-hosted NIM), config from env only (`ATLAS_NIM_BASE_URL`, `ATLAS_EMBED_MODEL` default `nvidia/nv-embedqa-e5-v5`, `NVIDIA_API_KEY`/`NIM_API_KEY` — never stored). 429 surfaces as a typed `RateLimitError`.
+- [x] `internal/enrich`: EmbedStage (spec selection + text format + float32 LE blobs + sub-batches of 50 + 429-stop), ClusterStage (TF-IDF + K-Means + silhouette auto-k in pure Go, sparse vectors), NebulaStage (PCA-2 by power iteration/deflation). `cmd/enrich` CLI: `-stage embed|cluster|nebula|all`, `-limit`, `-clusters`, `-dry-run`.
+- [x] Tests pass: embed stage against a fake NIM HTTP server (selection, blob format, idempotent second run), cluster+nebula on a synthetic 3-group corpus.
+- [x] **Real-corpus verification (on a copy — the live DBs were not touched):** cluster at k=17 wrote 17 clusters covering 10,805 tagged bookmarks in ~57s; top clusters reproduce the original's character (two match the Apr 22 originals exactly in name+count: "other, assimilated, auto-pulse" = 1,365 and "development tools & libraries, …" = 716). Nebula rebuilt all 3,942 points in ~1.7s, ranges exactly 0–100 on both axes. Embed dry-run: 6,870 borg bookmarks have no embedding yet (3,942 exist) — that's the backlog a live NIM run would work through, 500 per batch per the spec.
+- [ ] **Live NIM embed run — blocked on access, not code:** this VM has no NVIDIA API key in its environment and no self-hosted NIM endpoint is recorded. Needs Robert/main to supply the key (via vault/env on the run host) or point at the SOAK v2 NIM host. The client is exercised against a protocol-faithful fake until then; no other provider was substituted (NIM-only ruling).
+- Honest limits: Go K-Means cannot be bit-identical to sklearn's (different RNG/init internals) — parameters, formats, and outputs match the spec, cluster *assignments* will differ in detail. The original embeddings are 3072-dim Gemini vectors; NIM vectors will have the model's own dimension — the blob format is dimension-agnostic, and nebula/cluster stages don't care, but old and new vectors must not be mixed in one nebula build (a full re-embed is the clean cutover).
 
 ## Step 3 — second corpus as proof (not started)
 
