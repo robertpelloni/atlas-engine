@@ -36,6 +36,9 @@ func RegisterRoutes(app *fiber.App) {
 	api.Get("/database/download", downloadDatabase)
 	api.Get("/skills", getSkillExecutions)
 	api.Get("/atlas/summary", getAtlasSummary)
+
+	// Corpus #2: Capability Atlas entries (extraction step 3)
+	registerAtlasCorpusRoutes(api)
 }
 
 func deriveTitleFromURL(rawURL string, shortDesc string) string {

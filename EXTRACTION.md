@@ -43,6 +43,28 @@ Reimplement the embed/cluster stage as a Go engine worker calling the NVIDIA NIM
   Robert's options, being put to him by main: **(a)** mirror the kernel's proven local MiniLM-ONNX approach (zero keys, matches production exactly, 384-dim), or **(b)** provision a fresh NVIDIA API key via the vault and run atlas against `integrate.api.nvidia.com` with the NIM client already built. The `embed.Client` interface is the seam either way: option (a) is a new Client implementation (hugot/ONNX), option (b) is the existing one — **no stage code changes under either**. Live run held until Robert rules. Under either option the corpus gets a clean full re-embed (never mix vector spaces).
 - Honest limits: Go K-Means cannot be bit-identical to sklearn's (different RNG/init internals) — parameters, formats, and outputs match the spec, cluster *assignments* will differ in detail. The original embeddings are 3072-dim Gemini vectors; NIM vectors will have the model's own dimension — the blob format is dimension-agnostic, and nebula/cluster stages don't care, but old and new vectors must not be mixed in one nebula build (a full re-embed is the clean cutover).
 
-## Step 3 — second corpus as proof (not started)
+## Step 3 — second corpus as proof (DONE Dec 16, 2026)
 
-Serve atlas.db's capability entries through the same engine contract before any external consumer is promised.
+atlas.db's capability entries are served through the engine as a
+second corpus. `corpus.CapabilityAtlas()` defines it (item table
+`entries`; column mapping in code: page_title→title; tags stored as
+a JSON array string vs corpus #1's CSV). New additive routes under
+`/api/corpus/atlas/` — summary, entries (paged, `q` search, `layer`
+filter), layers — query the real atlas.db schema (layers.name /
+layer_membership.layer). Corpus #1's 20 routes are untouched; their
+byte-identical acceptance stands.
+
+**Latent bug found and documented, deliberately not fixed:**
+corpus #1's existing `/api/atlas/summary` joins layers on (id, slug,
+layer_id) columns that don't exist in the real atlas.db, so its
+`layers` list silently returns [] while its counts are correct —
+verified live against the real DB (total_entries 17533,
+total_layers 14, layers []). The corpus-#2 routes return the layers
+properly; fixing the old route would change corpus #1's accepted
+responses and belongs to that corpus's owner.
+
+Verified against a copy of the real atlas.db: summary 17,533
+entries / 14 layers / 24,248 memberships; per-layer counts sum
+exactly to 24,248; entries paging, search, and layer filter all
+return real rows; unit tests cover the routes on a fixture built in
+the real schema.

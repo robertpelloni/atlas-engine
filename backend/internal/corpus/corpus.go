@@ -45,6 +45,25 @@ func Bookmarks() Corpus {
 	}
 }
 
+// CapabilityAtlas is corpus #2 (extraction step 3): the Capability
+// Atlas dataset in atlas.db — 17,533 entries across 14 layers.
+// Its item table is `entries`, whose columns map onto the contract
+// as follows: id→id, url→url, page_title→title, short_description,
+// long_description, tags (a JSON array string here, vs the CSV the
+// bookmarks corpus stores — a corpus-data difference, handled at
+// read time), created_at. atlas.db has no embeddings/clusters/
+// nebula tables: enrichment has never been run for this corpus,
+// and the layers + layer_membership tables play the grouping role
+// clusters play for corpus #1.
+func CapabilityAtlas() Corpus {
+	return Corpus{
+		Name:        "capability-atlas",
+		PrimaryFile: "atlas.db",
+		ItemTable:   "entries",
+		Satellites:  map[string]string{},
+	}
+}
+
 // SchemaContract lists the tables the engine requires in a corpus's
 // primary store. EnsureSchema in the database package creates the
 // auxiliary tables (clusters, tags, import_sessions) when missing;
