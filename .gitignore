@@ -1,0 +1,10 @@
+# Corpus databases are content, not code — never tracked here.
+*.db
+*.db-*
+# Build outputs
+backend/bobby-api
+backend/bobby-api.exe
+backend/atlas-api
+*.exe
+dist/
+incoming_resources.txt
