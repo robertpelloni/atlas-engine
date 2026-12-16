@@ -82,7 +82,7 @@ func TestEmbedStageAgainstFakeNIM(t *testing.T) {
 	defer srv.Close()
 	client := embed.NewNIMClient(embed.Config{BaseURL: srv.URL + "/v1", Model: "test-model", InputType: "passage", Truncate: "END"})
 
-	n, err := EmbedStage(context.Background(), db, client, 500)
+	n, err := EmbedStage(context.Background(), db, client, EmbedOptions{Limit: 500})
 	if err != nil {
 		t.Fatalf("EmbedStage: %v", err)
 	}
@@ -100,9 +100,24 @@ func TestEmbedStageAgainstFakeNIM(t *testing.T) {
 		t.Fatalf("expected 4-dim float32 blob (16 bytes), got %d", len(blob))
 	}
 	// Second run: nothing pending (spec selection skips completed rows).
-	n, err = EmbedStage(context.Background(), db, client, 500)
+	n, err = EmbedStage(context.Background(), db, client, EmbedOptions{Limit: 500})
 	if err != nil || n != 0 {
 		t.Fatalf("second run: n=%d err=%v, expected 0/nil", n, err)
+	}
+	// Force mode: a stale vector from another model (different
+	// dimension) on an orphan row must be cleaned out — vector
+	// spaces never mix.
+	_, err = db.Exec(`INSERT INTO embeddings (bookmark_id, vector) VALUES (999, ?)`, VectorToBlob([]float32{1, 2}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err = EmbedStage(context.Background(), db, client, EmbedOptions{Limit: 500, Force: true})
+	if err != nil || n != 3 {
+		t.Fatalf("force run: n=%d err=%v, expected 3/nil", n, err)
+	}
+	_ = db.Get(&count, "SELECT COUNT(*) FROM embeddings WHERE LENGTH(vector) != 16")
+	if count != 0 {
+		t.Fatalf("force run left %d stale-dimension vectors", count)
 	}
 	// Embed text format matches the spec exactly.
 	if got := EmbedText("S", "L", "T"); got != "Title: S\nDescription: L\nTags: T" {

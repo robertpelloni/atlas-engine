@@ -98,11 +98,22 @@ func EmbedText(shortDesc, longDesc, tags string) string {
 	return fmt.Sprintf("Title: %s\nDescription: %s\nTags: %s", shortDesc, longDesc, tags)
 }
 
+// EmbedOptions controls the embed stage.
+type EmbedOptions struct {
+	Limit int // max bookmarks this run (spec batch: 500)
+	// Force re-embeds every borg bookmark, replacing existing
+	// vectors wholesale. Required when the embedding model changes
+	// (e.g. the Dec 16, 2026 cutover from 3072-dim Gemini vectors to
+	// 384-dim local MiniLM): vector spaces must never be mixed.
+	Force bool
+}
+
 // EmbedStage embeds up to limit pending bookmarks through the
 // embedder client and stores the vectors. It returns how many
 // vectors were written. A rate-limit error stops the batch early
 // and is returned together with the count committed so far.
-func EmbedStage(ctx context.Context, db *sqlx.DB, client embed.Client, limit int) (int, error) {
+func EmbedStage(ctx context.Context, db *sqlx.DB, client embed.Client, opts EmbedOptions) (int, error) {
+	limit := opts.Limit
 	if limit <= 0 {
 		limit = 500 // spec batch size
 	}
@@ -137,7 +148,7 @@ func EmbedStage(ctx context.Context, db *sqlx.DB, client embed.Client, limit int
 		if len(pending) >= limit {
 			break
 		}
-		if r.Vector == nil || len(r.Vector) == 0 || isZeroBlob(r.Vector) {
+		if opts.Force || r.Vector == nil || len(r.Vector) == 0 || isZeroBlob(r.Vector) {
 			pending = append(pending, r.ID)
 			texts = append(texts, EmbedText(r.ShortDesc, r.LongDesc, r.Tags))
 		}
@@ -149,6 +160,7 @@ func EmbedStage(ctx context.Context, db *sqlx.DB, client embed.Client, limit int
 	// Embed in sub-batches so one failure doesn't lose the run.
 	const subBatch = 50
 	written := 0
+	vectorBytes := 0
 	for start := 0; start < len(pending); start += subBatch {
 		end := start + subBatch
 		if end > len(pending) {
@@ -166,11 +178,24 @@ func EmbedStage(ctx context.Context, db *sqlx.DB, client embed.Client, limit int
 			if len(v) == 0 {
 				continue
 			}
+			vectorBytes = 4 * len(v)
 			if _, err := db.Exec(`INSERT OR REPLACE INTO embeddings (bookmark_id, vector, updated_at) VALUES (?, ?, ?)`,
 				pending[start+i], VectorToBlob(v), time.Now().UTC()); err != nil {
 				return written, err
 			}
 			written++
+		}
+	}
+	if opts.Force && written > 0 && vectorBytes > 0 {
+		// Clean cutover: a forced re-embed must not leave vectors
+		// from the old model (or orphans of deleted bookmarks) in
+		// the table — downstream stages read every row, and mixing
+		// vector spaces is the one outcome the cutover exists to
+		// prevent. Found live Dec 16, 2026: one orphaned 3072-dim
+		// Gemini vector (bookmark long deleted) survived an
+		// otherwise complete 384-dim MiniLM re-embed.
+		if _, err := db.Exec(`DELETE FROM embeddings WHERE LENGTH(vector) != ?`, vectorBytes); err != nil {
+			return written, err
 		}
 	}
 	return written, nil
