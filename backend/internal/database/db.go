@@ -58,7 +58,7 @@ func connectOptionalDB(rel string) *sqlx.DB {
 	return db
 }
 
-func DetectSchema(db *sqlx.DB) bool {
+func DetectSchema(db *sqlx.DB, itemTable string) bool {
 	type colInfo struct {
 		Cid        int     `db:"cid"`
 		Name       string  `db:"name"`
@@ -68,7 +68,7 @@ func DetectSchema(db *sqlx.DB) bool {
 		PrimaryKey int     `db:"pk"`
 	}
 	var cols []colInfo
-	if err := db.Select(&cols, "PRAGMA table_info(bookmarks)"); err != nil {
+	if err := db.Select(&cols, "PRAGMA table_info("+itemTable+")"); err != nil {
 		return false
 	}
 	hasShortDesc := false
@@ -104,7 +104,7 @@ func InitDBForCorpus(c corpus.Corpus) {
 	if err != nil {
 		log.Fatalf("CRITICAL: Failed to connect to database %s: %v", BookmarksDBPath, err)
 	}
-	IsBorgSchema = DetectSchema(DB)
+	IsBorgSchema = DetectSchema(DB, c.ItemTable)
 	log.Printf("Main database connected (BorgSchema=%v).", IsBorgSchema)
 
 	ArchiveDB = connectOptionalDB(c.Satellites["archive"])
@@ -121,11 +121,12 @@ func InitDBForCorpus(c corpus.Corpus) {
 }
 
 func EnsureSchema() {
+	t := ActiveCorpus.ItemTable
 	var tableCount int
-	_ = DB.Get(&tableCount, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='bookmarks'")
+	_ = DB.Get(&tableCount, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='"+t+"'")
 	if tableCount == 0 {
 		schema := `
-		CREATE TABLE IF NOT EXISTS bookmarks (
+		CREATE TABLE IF NOT EXISTS ` + t + ` (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			url TEXT UNIQUE,
 			category TEXT,

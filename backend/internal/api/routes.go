@@ -95,7 +95,10 @@ func normalizeBorgBookmark(b *models.Bookmark) {
 	}
 }
 
-const borgBookmarkProjection = `
+func itemTable() string { return database.ActiveCorpus.ItemTable }
+
+func borgBookmarkProjection() string {
+	return `
 SELECT
 	id,
 	COALESCE(url, '') AS url,
@@ -107,32 +110,34 @@ SELECT
 	COALESCE(CAST(created_at AS TEXT), '') AS imported_at,
 	COALESCE(research_level, 'heuristic') AS research_level,
 	COALESCE(innovation_score, 0) AS innovation_score
-FROM bookmarks`
+FROM ` + itemTable()
+}
 
 func getAnalyticsSummary(c *fiber.Ctx) error {
+	t := itemTable()
 	var total, unique, clusters, duplicates, pending, running, done, failed int
-	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks")
+	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM "+t)
 
 	if database.IsBorgSchema {
 		unique = total
-		_ = database.DB.Get(&clusters, "SELECT COUNT(DISTINCT category) FROM bookmarks WHERE category IS NOT NULL AND category != ''")
+		_ = database.DB.Get(&clusters, "SELECT COUNT(DISTINCT category) FROM "+t+" WHERE category IS NOT NULL AND category != ''")
 		if clusters == 0 {
 			_ = database.DB.Get(&clusters, "SELECT COUNT(*) FROM clusters")
 		}
-		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM bookmarks WHERE research_level IN ('borg', 'deep', 'done')")
-		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM bookmarks WHERE research_level = 'failed'")
+		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM "+t+" WHERE research_level IN ('borg', 'deep', 'done')")
+		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM "+t+" WHERE research_level = 'failed'")
 		pending = total - done - failed
 		if pending < 0 {
 			pending = 0
 		}
 	} else {
-		_ = database.DB.Get(&unique, "SELECT COUNT(*) FROM bookmarks WHERE is_duplicate = 0")
+		_ = database.DB.Get(&unique, "SELECT COUNT(*) FROM "+t+" WHERE is_duplicate = 0")
 		_ = database.DB.Get(&clusters, "SELECT COUNT(*) FROM clusters")
-		_ = database.DB.Get(&duplicates, "SELECT COUNT(*) FROM bookmarks WHERE is_duplicate = 1")
-		_ = database.DB.Get(&pending, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'pending'")
-		_ = database.DB.Get(&running, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'running'")
-		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'done'")
-		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'failed'")
+		_ = database.DB.Get(&duplicates, "SELECT COUNT(*) FROM "+t+" WHERE is_duplicate = 1")
+		_ = database.DB.Get(&pending, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'pending'")
+		_ = database.DB.Get(&running, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'running'")
+		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'done'")
+		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'failed'")
 	}
 
 	var atlasEntries, atlasLayers, mcpEntries int
@@ -168,10 +173,11 @@ func getAnalyticsTimeline(c *fiber.Ctx) error {
 	}
 	var timeline []DayCount
 	var query string
+	t := itemTable()
 	if database.IsBorgSchema {
 		query = `
 			SELECT COALESCE(strftime('%Y-%m-%d', created_at), substr(CAST(created_at AS TEXT), 1, 10)) AS day, COUNT(*) AS count
-			FROM bookmarks
+			FROM ` + t + `
 			WHERE created_at IS NOT NULL AND CAST(created_at AS TEXT) != ''
 			GROUP BY day
 			ORDER BY day DESC
@@ -179,7 +185,7 @@ func getAnalyticsTimeline(c *fiber.Ctx) error {
 	} else {
 		query = `
 			SELECT strftime('%Y-%m-%d', imported_at) as day, COUNT(*) as count 
-			FROM bookmarks 
+			FROM ` + t + ` 
 			WHERE is_duplicate = 0 AND imported_at IS NOT NULL
 			GROUP BY day 
 			ORDER BY day DESC 
@@ -198,10 +204,11 @@ func getAnalyticsCategories(c *fiber.Ctx) error {
 	}
 	var cats []CatCount
 	var query string
+	t := itemTable()
 	if database.IsBorgSchema {
 		query = `
 			SELECT COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS name, COUNT(*) AS value
-			FROM bookmarks
+			FROM ` + t + `
 			GROUP BY name
 			ORDER BY value DESC
 			LIMIT 25`
@@ -209,7 +216,7 @@ func getAnalyticsCategories(c *fiber.Ctx) error {
 		query = `
 			SELECT c.name, COUNT(b.id) as value 
 			FROM clusters c 
-			JOIN bookmarks b ON b.cluster_id = c.id 
+			JOIN ` + t + ` b ON b.cluster_id = c.id 
 			WHERE b.is_duplicate = 0
 			GROUP BY c.name 
 			ORDER BY value DESC`
@@ -228,10 +235,11 @@ func getAnalyticsTags(c *fiber.Ctx) error {
 
 	var rawTags []string
 	var err error
+	t := itemTable()
 	if database.IsBorgSchema {
-		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' LIMIT 3000")
+		err = database.DB.Select(&rawTags, "SELECT tags FROM "+t+" WHERE tags IS NOT NULL AND tags != '' LIMIT 3000")
 	} else {
-		err = database.DB.Select(&rawTags, "SELECT tags FROM bookmarks WHERE tags IS NOT NULL AND tags != '' AND is_duplicate = 0 LIMIT 3000")
+		err = database.DB.Select(&rawTags, "SELECT tags FROM "+t+" WHERE tags IS NOT NULL AND tags != '' AND is_duplicate = 0 LIMIT 3000")
 	}
 	if err == nil && len(rawTags) > 0 {
 		counts := make(map[string]int)
@@ -282,7 +290,7 @@ func getAnalyticsGraph(c *fiber.Ctx) error {
 
 	if database.IsBorgSchema {
 		var bookmarks []models.Bookmark
-		_ = database.DB.Select(&bookmarks, borgBookmarkProjection+" ORDER BY innovation_score DESC, id DESC LIMIT 90")
+		_ = database.DB.Select(&bookmarks, borgBookmarkProjection()+" ORDER BY innovation_score DESC, id DESC LIMIT 90")
 		catHubs := make(map[string]string)
 		for _, b := range bookmarks {
 			normalizeBorgBookmark(&b)
@@ -305,7 +313,7 @@ func getAnalyticsGraph(c *fiber.Ctx) error {
 	}
 
 	var bookmarks []models.Bookmark
-	_ = database.DB.Select(&bookmarks, "SELECT id, url, COALESCE(page_title, '') AS page_title, cluster_id FROM bookmarks WHERE is_duplicate = 0 LIMIT 100")
+	_ = database.DB.Select(&bookmarks, "SELECT id, url, COALESCE(page_title, '') AS page_title, cluster_id FROM "+itemTable()+" WHERE is_duplicate = 0 LIMIT 100")
 	clusters := make(map[int]bool)
 	for _, b := range bookmarks {
 		name := b.PageTitle
@@ -344,7 +352,7 @@ func getAnalyticsNebula(c *fiber.Ctx) error {
 			       COALESCE(b.url, '') AS url, COALESCE(b.category, '') AS category,
 			       COALESCE(b.innovation_score, 0) AS innovation_score
 			FROM nebula_map n
-			JOIN bookmarks b ON b.id = n.bookmark_id
+			JOIN ` + itemTable() + ` b ON b.id = n.bookmark_id
 			LIMIT 1000`
 		if err := database.DB.Select(&points, query); err == nil {
 			return c.JSON(points)
@@ -356,7 +364,7 @@ func getAnalyticsNebula(c *fiber.Ctx) error {
 func getLiveFeed(c *fiber.Ctx) error {
 	var bookmarks []models.Bookmark
 	if database.IsBorgSchema {
-		if err := database.DB.Select(&bookmarks, borgBookmarkProjection+" ORDER BY id DESC LIMIT 50"); err != nil {
+		if err := database.DB.Select(&bookmarks, borgBookmarkProjection()+" ORDER BY id DESC LIMIT 50"); err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
 		for i := range bookmarks {
@@ -365,7 +373,7 @@ func getLiveFeed(c *fiber.Ctx) error {
 		return c.JSON(bookmarks)
 	}
 
-	err := database.DB.Select(&bookmarks, "SELECT * FROM bookmarks ORDER BY imported_at DESC LIMIT 50")
+	err := database.DB.Select(&bookmarks, "SELECT * FROM "+itemTable()+" ORDER BY imported_at DESC LIMIT 50")
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -373,14 +381,15 @@ func getLiveFeed(c *fiber.Ctx) error {
 }
 
 func getSystemLogs(c *fiber.Ctx) error {
+	t := itemTable()
 	var total, processed, pending int
-	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks")
+	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM "+t)
 	if database.IsBorgSchema {
-		_ = database.DB.Get(&processed, "SELECT COUNT(*) FROM bookmarks WHERE research_level IN ('borg', 'deep', 'done')")
+		_ = database.DB.Get(&processed, "SELECT COUNT(*) FROM "+t+" WHERE research_level IN ('borg', 'deep', 'done')")
 		pending = total - processed
 	} else {
-		_ = database.DB.Get(&processed, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'done'")
-		_ = database.DB.Get(&pending, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'pending'")
+		_ = database.DB.Get(&processed, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'done'")
+		_ = database.DB.Get(&pending, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'pending'")
 	}
 
 	logs := []string{
@@ -412,10 +421,11 @@ func getSystemLogs(c *fiber.Ctx) error {
 }
 
 func getBattleCards(c *fiber.Ctx) error {
+	t := itemTable()
 	var total, enriched int
-	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks")
+	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM "+t)
 	if database.IsBorgSchema && total > 0 {
-		_ = database.DB.Get(&enriched, "SELECT COUNT(*) FROM bookmarks WHERE research_level IN ('borg', 'deep', 'done')")
+		_ = database.DB.Get(&enriched, "SELECT COUNT(*) FROM "+t+" WHERE research_level IN ('borg', 'deep', 'done')")
 		coverage := fmt.Sprintf("%.1f%%", float64(enriched)*100.0/float64(total))
 		return c.JSON([]fiber.Map{
 			{"t": "BORG_ENRICHMENT_COVERAGE", "v": coverage, "s": "bg-green-500"},
@@ -444,6 +454,7 @@ func getBookmarks(c *fiber.Ctx) error {
 
 	var bookmarks []models.Bookmark
 	var total int
+	t := itemTable()
 
 	if database.IsBorgSchema {
 		where := " WHERE 1=1"
@@ -453,9 +464,9 @@ func getBookmarks(c *fiber.Ctx) error {
 			where += " AND (url LIKE ? OR short_description LIKE ? OR long_description LIKE ? OR category LIKE ? OR tags LIKE ?)"
 			args = append(args, like, like, like, like, like)
 		}
-		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks"+where, args...)
+		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM "+t+where, args...)
 		queryArgs := append(append([]interface{}{}, args...), perPage, offset)
-		err := database.DB.Select(&bookmarks, borgBookmarkProjection+where+" ORDER BY innovation_score DESC, id DESC LIMIT ? OFFSET ?", queryArgs...)
+		err := database.DB.Select(&bookmarks, borgBookmarkProjection()+where+" ORDER BY innovation_score DESC, id DESC LIMIT ? OFFSET ?", queryArgs...)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -470,9 +481,9 @@ func getBookmarks(c *fiber.Ctx) error {
 			where += " AND (url LIKE ? OR page_title LIKE ? OR page_description LIKE ?)"
 			args = append(args, like, like, like)
 		}
-		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks"+where, args...)
+		_ = database.DB.Get(&total, "SELECT COUNT(*) FROM "+t+where, args...)
 		queryArgs := append(append([]interface{}{}, args...), perPage, offset)
-		err := database.DB.Select(&bookmarks, "SELECT * FROM bookmarks"+where+" ORDER BY id DESC LIMIT ? OFFSET ?", queryArgs...)
+		err := database.DB.Select(&bookmarks, "SELECT * FROM "+t+where+" ORDER BY id DESC LIMIT ? OFFSET ?", queryArgs...)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -487,20 +498,21 @@ func getBookmarks(c *fiber.Ctx) error {
 }
 
 func getResearchStatus(c *fiber.Ctx) error {
+	t := itemTable()
 	var total, pending, running, done, failed int
-	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM bookmarks")
+	_ = database.DB.Get(&total, "SELECT COUNT(*) FROM "+t)
 	if database.IsBorgSchema {
-		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM bookmarks WHERE research_level IN ('borg', 'deep', 'done')")
-		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM bookmarks WHERE research_level = 'failed'")
+		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM "+t+" WHERE research_level IN ('borg', 'deep', 'done')")
+		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM "+t+" WHERE research_level = 'failed'")
 		pending = total - done - failed
 		if pending < 0 {
 			pending = 0
 		}
 	} else {
-		_ = database.DB.Get(&pending, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'pending'")
-		_ = database.DB.Get(&running, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'running'")
-		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'done'")
-		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM bookmarks WHERE research_status = 'failed'")
+		_ = database.DB.Get(&pending, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'pending'")
+		_ = database.DB.Get(&running, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'running'")
+		_ = database.DB.Get(&done, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'done'")
+		_ = database.DB.Get(&failed, "SELECT COUNT(*) FROM "+t+" WHERE research_status = 'failed'")
 	}
 
 	return c.JSON(fiber.Map{
@@ -531,17 +543,18 @@ func importBookmarks(c *fiber.Ctx) error {
 	}
 	matches := urlRegex.FindAllString(raw, -1)
 	inserted := 0
+	t := itemTable()
 	for _, u := range matches {
 		u = strings.TrimRight(u, ".,;:")
 		if database.IsBorgSchema {
-			res, err := database.DB.Exec("INSERT OR IGNORE INTO bookmarks (url, research_level) VALUES (?, 'heuristic')", u)
+			res, err := database.DB.Exec("INSERT OR IGNORE INTO "+t+" (url, research_level) VALUES (?, 'heuristic')", u)
 			if err == nil {
 				if rows, _ := res.RowsAffected(); rows > 0 {
 					inserted++
 				}
 			}
 		} else {
-			res, err := database.DB.Exec("INSERT OR IGNORE INTO bookmarks (url, research_status) VALUES (?, 'pending')", u)
+			res, err := database.DB.Exec("INSERT OR IGNORE INTO "+t+" (url, research_status) VALUES (?, 'pending')", u)
 			if err == nil {
 				if rows, _ := res.RowsAffected(); rows > 0 {
 					inserted++
@@ -566,13 +579,17 @@ func deduplicateBookmarks(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status"
 
 func downloadDatabase(c *fiber.Ctx) error {
 	dbPath := database.BookmarksDBPath
+	primary := database.ActiveCorpus.PrimaryFile
+	if primary == "" {
+		primary = "bookmarks.db"
+	}
 	if dbPath == "" {
-		dbPath = database.ResolveRootPath("bookmarks.db")
+		dbPath = database.ResolveRootPath(primary)
 	}
 
 	c.Set("Content-Description", "File Transfer")
 	c.Set("Content-Type", "application/octet-stream")
-	c.Set("Content-Disposition", "attachment; filename=bookmarks.db")
+	c.Set("Content-Disposition", "attachment; filename="+primary)
 	c.Set("Content-Transfer-Encoding", "binary")
 	c.Set("Expires", "0")
 	c.Set("Cache-Control", "must-revalidate")
