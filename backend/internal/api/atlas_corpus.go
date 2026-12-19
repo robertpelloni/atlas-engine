@@ -1,11 +1,13 @@
 package api
 
 import (
+	"atlasengine/internal/corpus"
 	"atlasengine/internal/database"
 	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/jmoiron/sqlx"
 )
 
 // Corpus #2 — the Capability Atlas (extraction step 3).
@@ -22,6 +24,21 @@ import (
 // layers properly. Fixing the old route is deliberately NOT done
 // here: it would change corpus #1's accepted responses.
 
+// atlasHandle resolves the DB handle corpus #2's routes read:
+// the satellite AtlasDB when the engine serves corpus #1, or the
+// primary DB when the engine is booted standalone on corpus #2
+// (ATLAS_CORPUS=capability-atlas — see cmd/api and the standalone
+// boot test). Nil when neither applies.
+func atlasHandle() *sqlx.DB {
+	if database.AtlasDB != nil {
+		return database.AtlasDB
+	}
+	if database.ActiveCorpus.Name == corpus.CapabilityAtlas().Name {
+		return database.DB
+	}
+	return nil
+}
+
 func registerAtlasCorpusRoutes(api fiber.Router) {
 	g := api.Group("/corpus/atlas")
 	g.Get("/summary", getAtlasCorpusSummary)
@@ -36,10 +53,11 @@ type atlasLayerRow struct {
 
 func atlasLayers() []atlasLayerRow {
 	layers := []atlasLayerRow{}
-	if database.AtlasDB == nil {
+	h := atlasHandle()
+	if h == nil {
 		return layers
 	}
-	_ = database.AtlasDB.Select(&layers, `
+	_ = h.Select(&layers, `
 		SELECT l.name AS name, COUNT(m.entry_id) AS count
 		FROM layers l
 		LEFT JOIN layer_membership m ON m.layer = l.name
@@ -57,10 +75,10 @@ func getAtlasCorpusLayers(c *fiber.Ctx) error {
 
 func getAtlasCorpusSummary(c *fiber.Ctx) error {
 	var entries, layers, memberships int
-	if database.AtlasDB != nil {
-		_ = database.AtlasDB.Get(&entries, "SELECT COUNT(*) FROM entries")
-		_ = database.AtlasDB.Get(&layers, "SELECT COUNT(*) FROM layers")
-		_ = database.AtlasDB.Get(&memberships, "SELECT COUNT(*) FROM layer_membership")
+	if h := atlasHandle(); h != nil {
+		_ = h.Get(&entries, "SELECT COUNT(*) FROM entries")
+		_ = h.Get(&layers, "SELECT COUNT(*) FROM layers")
+		_ = h.Get(&memberships, "SELECT COUNT(*) FROM layer_membership")
 	}
 	return c.JSON(fiber.Map{
 		"corpus":      "capability-atlas",
@@ -85,7 +103,8 @@ type atlasEntry struct {
 }
 
 func getAtlasCorpusEntries(c *fiber.Ctx) error {
-	if database.AtlasDB == nil {
+	h := atlasHandle()
+	if h == nil {
 		return c.JSON(fiber.Map{"entries": []atlasEntry{}, "total": 0, "page": 1, "pages": 0})
 	}
 	q := strings.TrimSpace(c.Query("q", ""))
@@ -113,10 +132,10 @@ func getAtlasCorpusEntries(c *fiber.Ctx) error {
 		args = append([]interface{}{layer}, args...)
 	}
 	var total int
-	_ = database.AtlasDB.Get(&total, "SELECT COUNT(*)"+from+where, args...)
+	_ = h.Get(&total, "SELECT COUNT(*)"+from+where, args...)
 	queryArgs := append(append([]interface{}{}, args...), perPage, offset)
 	var entries []atlasEntry
-	err := database.AtlasDB.Select(&entries, `
+	err := h.Select(&entries, `
 		SELECT e.id, e.url, COALESCE(e.page_title,'') AS page_title,
 		       COALESCE(e.short_description,'') AS short_description,
 		       COALESCE(e.long_description,'') AS long_description,

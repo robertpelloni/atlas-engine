@@ -2,6 +2,7 @@ package main
 
 import (
 	"atlasengine/internal/api"
+	"atlasengine/internal/corpus"
 	"atlasengine/internal/database"
 	"log"
 	"os"
@@ -13,8 +14,17 @@ import (
 )
 
 func main() {
-	database.InitDB()
-	database.EnsureSchema()
+	// Corpus selection: default is corpus #1 (bookmarks). With
+	// ATLAS_CORPUS=capability-atlas the engine boots standalone on
+	// corpus #2 (atlas.db as the primary DB) and serves the
+	// /api/corpus/atlas/* routes from it. EnsureSchema is corpus
+	// #1-only: it would create bookmarks tables in atlas.db.
+	if os.Getenv("ATLAS_CORPUS") == "capability-atlas" {
+		database.InitDBForCorpus(corpus.CapabilityAtlas())
+	} else {
+		database.InitDB()
+		database.EnsureSchema()
+	}
 	app := fiber.New()
 	app.Use(cors.New())
 
