@@ -1,6 +1,7 @@
 package api
 
 import (
+	"atlasengine/internal/corpus"
 	"atlasengine/internal/database"
 	"encoding/json"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ func TestBorgSchemaEndpointsAndSkillEngine(t *testing.T) {
 	}
 	defer db.Close()
 
+	database.ActiveCorpus = corpus.Bookmarks()
 	database.DB = db
 	database.BorgDB = db
 	database.AtlasDB = nil
