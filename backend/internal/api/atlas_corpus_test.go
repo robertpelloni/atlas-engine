@@ -60,15 +60,23 @@ func buildAtlasCorpusFixture(t *testing.T) string {
 
 func TestAtlasCorpusRoutes(t *testing.T) {
 	dir := buildAtlasCorpusFixture(t)
-	var err error
-	database.DB, err = sqlx.Open("sqlite", filepath.Join(dir, "bookmarks.db"))
+	bookmarksDB, err := sqlx.Open("sqlite", filepath.Join(dir, "bookmarks.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	database.AtlasDB, err = sqlx.Open("sqlite", filepath.Join(dir, "atlas.db"))
+	atlasDB, err := sqlx.Open("sqlite", filepath.Join(dir, "atlas.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	database.DB = bookmarksDB
+	database.AtlasDB = atlasDB
+	// Windows cannot unlink a SQLite file while a handle is open; close both
+	// before t.TempDir cleanup runs. Capture the handles so later tests that
+	// overwrite the package globals don't strand these.
+	t.Cleanup(func() {
+		_ = bookmarksDB.Close()
+		_ = atlasDB.Close()
+	})
 	app := fiber.New()
 	RegisterRoutes(app)
 	get := func(path string) (int, []byte) {
